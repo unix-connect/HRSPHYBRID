@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>เช็คอิน-ออกงาน</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://static.line-scdn.net/liff/edge/2/sdk.js"></script>
+<style>
+  :root {
+    --bg: #f3f6f4; --ink: #14302b; --muted: #5d7570; --card: #ffffff;
+    --in: #0f7b6c; --out: #c2562b; --line: #d8e2de; --err: #b3261e;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root { --bg: #0f1a18; --ink: #e6f0ed; --muted: #8fa6a1; --card: #172623; --line: #28403b; --in: #2bb39f; --out: #e9885c; --err: #ff8a80; }
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    font-family: "IBM Plex Sans Thai", system-ui, sans-serif;
+    background: var(--bg); color: var(--ink);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: max(20px, env(safe-area-inset-top)) 20px max(20px, env(safe-area-inset-bottom));
+  }
+  main { width: 100%; max-width: 380px; }
+  .who { color: var(--muted); font-size: 15px; margin: 0 0 4px; }
+  .clock { font-size: 64px; font-weight: 700; letter-spacing: -1px; font-variant-numeric: tabular-nums; margin: 0; line-height: 1.1; }
+  .date { color: var(--muted); margin: 4px 0 32px; }
+  .actions { display: grid; gap: 14px; }
+  button {
+    font: inherit; font-size: 22px; font-weight: 600; color: #fff;
+    border: 0; border-radius: 14px; padding: 22px; cursor: pointer;
+  }
+  button:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; }
+  button:disabled { opacity: .55; cursor: wait; }
+  #btn-in { background: var(--in); }
+  #btn-out { background: var(--out); }
+  .result {
+    margin-top: 24px; padding: 16px 18px; border-radius: 12px; background: var(--card);
+    border: 1px solid var(--line); min-height: 64px; line-height: 1.5;
+  }
+  .result.ok { border-left: 5px solid var(--in); }
+  .result.err { border-left: 5px solid var(--err); color: var(--err); }
+  .result strong { display: block; font-size: 18px; color: var(--ink); }
+</style>
+</head>
+<body>
+<main>
+  <p class="who" id="who">กำลังเชื่อมต่อ LINE…</p>
+  <p class="clock" id="clock">--:--:--</p>
+  <p class="date" id="date"></p>
+
+  <div class="actions">
+    <button id="btn-in" disabled>เข้างาน</button>
+    <button id="btn-out" disabled>ออกงาน</button>
+  </div>
+
+  <div class="result" id="result" role="status" aria-live="polite">กดปุ่มเพื่อบันทึกเวลา ระบบจะตรวจตำแหน่งของคุณ</div>
+</main>
+
+<script>
+// ===== ตั้งค่า (แก้ 2 ค่านี้) =====
+const LIFF_ID = "xxxxxxxxxx-xxxxxxxx";                                 // จาก LINE Developers > LIFF
+const API_URL = "https://script.google.com/macros/s/xxxxxxxx/exec";   // URL ที่ได้จากการ Deploy Apps Script
+
+const $ = (id) => document.getElementById(id);
+const btns = [$("btn-in"), $("btn-out")];
+
+// นาฬิกาแสดงผลเท่านั้น (เวลาบันทึกจริงใช้จากเซิร์ฟเวอร์)
+function tick() {
+  const d = new Date();
+  $("clock").textContent = d.toLocaleTimeString("th-TH", { hour12: false });
+  $("date").textContent = d.toLocaleDateString("th-TH", { weekday: "long", day: "numeric", month: "long", year: "numeric" });
+}
+tick(); setInterval(tick, 1000);
+
+function show(html, cls) {
+  const r = $("result");
+  r.className = "result " + (cls || "");
+  r.innerHTML = html;
+}
+const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
+function getPosition() {
+  return new Promise((resolve, reject) => {
+    if (!navigator.geolocation) return reject(new Error("อุปกรณ์นี้ไม่รองรับ GPS"));
+    navigator.geolocation.getCurrentPosition(resolve, (e) => {
+      reject(new Error(e.code === 1 ? "ยังไม่อนุญาตให้ใช้ตำแหน่ง กรุณาเปิดสิทธิ์ตำแหน่งให้ LINE แล้วลองใหม่" : "ดึงตำแหน่งไม่สำเร็จ ลองไปที่โล่งแล้วกดใหม่"));
+    }, { enableHighAccuracy: true, timeout: 15000, maximumAge: 0 });
+  });
+}
+
+async function checkin(type) {
+  btns.forEach((b) => (b.disabled = true));
+  show("กำลังตรวจตำแหน่ง…");
+  try {
+    const pos = await getPosition();
+    const res = await fetch(API_URL, {
+      method: "POST",
+      headers: { "Content-Type": "text/plain;charset=utf-8" }, // เลี่ยง CORS preflight ของ Apps Script
+      body: JSON.stringify({
+        type,
+        accessToken: liff.getAccessToken(),
+        lat: pos.coords.latitude,
+        lng: pos.coords.longitude,
+        accuracy: pos.coords.accuracy,
+      }),
+    });
+    const data = await res.json();
+    if (data.ok) {
+      show(`<strong>บันทึก${data.type === "in" ? "เข้างาน" : "ออกงาน"}แล้ว</strong>${esc(data.name)} · ${esc(data.time)} น. · ${esc(data.date)}`, "ok");
+    } else {
+      show(esc(data.message || "บันทึกไม่สำเร็จ"), "err");
+    }
+  } catch (e) {
+    show(esc(e.message || "เชื่อมต่อไม่ได้ ลองใหม่อีกครั้ง"), "err");
+  } finally {
+    btns.forEach((b) => (b.disabled = false));
+  }
+}
+
+async function main() {
+  try {
+    await liff.init({ liffId: LIFF_ID });
+    if (!liff.isLoggedIn()) { liff.login(); return; }
+    const p = await liff.getProfile();
+    $("who").textContent = "สวัสดี " + p.displayName;
+    btns.forEach((b) => (b.disabled = false));
+    $("btn-in").onclick = () => checkin("in");
+    $("btn-out").onclick = () => checkin("out");
+  } catch (e) {
+    $("who").textContent = "เชื่อมต่อ LINE ไม่สำเร็จ";
+    show("กรุณาเปิดหน้านี้จากแอป LINE", "err");
+  }
+}
+main();
+</script>
+</body>
+</html>
